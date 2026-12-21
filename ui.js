@@ -86,7 +86,7 @@ async function syncList(){
  state=latest;state.faculty.sort(byName);lastSync=Date.now();
  const selected=$('facultyID').value;
  if(selected&&!state.faculty.some(x=>x.id===selected)){$('facultyID').value='';$('chooseFaculty').textContent='Select faculty';message('The previous selection is no longer active. Select another faculty member.')}
- updateSubject();renderHistory();
+ updateSubject();syncSharedControls();
  if($('findPerson')){fillPicker();$('pickerNote').textContent='Updated just now'}
  })();
  try{await syncing}finally{syncing=null}
@@ -117,11 +117,71 @@ function updateTime(){
 function oldestDate(){
  return new Date(Date.parse(state.today+'T00:00:00Z')-172800000).toISOString().slice(0,10);
 }
+function listLectures(){
+ const form=$('entry'),select=$('lectureNo');
+ if(!form||form.dataset.edit)return;
+ const used=new Map(state.records.filter(r=>r.date===$('lectureDay').value&&r.lectureNo).map(r=>[String(r.lectureNo),r]));
+ const last=select.value;
+ select.innerHTML='<option value="">Select lecture number</option>'+Array.from({length:Math.min(99,Math.max(12,...[...used.keys()].map(Number).filter(Number.isFinite).map(n=>n+1)))},(_,i)=>{
+ const n=String(i+1),r=used.get(n);
+ return '<option value="'+n+'" '+(r?'disabled':'')+'>Lecture '+n+(r?' · Reported by '+esc(r.cr):'')+'</option>';
+ }).join('');
+ select.value=used.has(last)?'':last;
+ $('reported').textContent=last&&used.has(last)?'Lecture '+last+' was already submitted by '+used.get(last).cr+'. See Class records.':used.size?'Already recorded for this date — '+[...used.keys()].sort((a,b)=>a-b).join(', '):'Use the lecture number from your section’s timetable.';
+}
+function startCorrection(id){
+ const r=state.records.find(x=>x.id===id);
+ if(!r||r.editedAt||state.user.program==='Admin')return;
+ if($('entry').dataset.dirty&&!confirm('Replace the unsaved entry with this class record?'))return;
+ crView();
+ const form=$('entry');
+ form.dataset.edit=r.id;
+ $('entryHeading').textContent='Edit class record';
+ $('entryHelp').textContent='One correction is shared by both CRs. The date, lecture number and original submitter stay fixed.';
+ $('lectureDay').removeAttribute('min');$('lectureDay').value=r.date;$('lectureDay').readOnly=true;
+ $('lectureNo').innerHTML='<option>'+esc(r.lectureNo?'Lecture '+r.lectureNo:'Earlier record')+'</option>';$('lectureNo').disabled=true;
+ $('reported').textContent='Submitted by '+r.cr;
+ const f=state.faculty.find(x=>x.name===r.faculty);
+ if(f){
+ $('facultyID').value=f.id;$('chooseFaculty').textContent=f.name;updateSubject();
+ form.querySelectorAll('[name=subject]').forEach(el=>{if(el.type==='radio')el.checked=el.value===r.subject;else el.value=r.subject});
+ }
+ if(!f||!new FormData(form).get('subject'))$('entryHelp').textContent+=' The previous faculty or subject is unavailable. Select a current one.';
+ form.querySelectorAll('[name=mode]').forEach(el=>el.checked=el.value===r.mode);
+ $('status').value=r.status;
+ for(const [key,value] of [['start',r.start],['end',r.end],['expected',r.expectedEnd]]){
+ if(value){$(key+'H').value=value.slice(0,2);$(key+'M').value=value.slice(3,5)}
+ }
+ form.elements.topic.value=r.topic||'';form.elements.attendance.value=r.attendance||'';
+ $('status').onchange();updateTime();
+ $('saveEntry').textContent='Save one-time edit';$('cancelEdit').hidden=false;
+ $('entryHeading').scrollIntoView({block:'start'});
+}
+function syncSharedControls(){
+ listLectures();renderHistory();
+ const form=$('entry'),id=form.dataset.edit;
+ if(id&&!state.records.some(x=>x.id===id&&!x.editedAt)){
+ $('saveEntry').disabled=true;
+ $('entryHelp').textContent='This edit is no longer available. Return to Class records to see the latest version.';
+ }
+}
+async function checkSharedHistory(){
+ if(!token||busy||syncing||document.hidden||!$('entry')||modal.open||Date.now()-lastSync<25000)return;
+ const current=state,session=token;
+ try{
+ const fresh=await api('state');
+ if(token!==session||state!==current||busy||!$('entry'))return;
+ state.records=fresh.records;
+ syncSharedControls();
+ }catch(e){if(!token)message(e.message)}
+}
+setInterval(checkSharedHistory,60000);
+document.addEventListener('visibilitychange',checkSharedHistory);
 function renderHistory(){
  const q=$('historySearch').value.trim().toLowerCase(),day=$('historyDay').value;
- const rows=state.records.filter(r=>(!day||r.date===day)&&[r.faculty,r.subject,r.topic,r.mode,r.status].join(' ').toLowerCase().includes(q));
+ const rows=state.records.filter(r=>(!$('onlyMine').checked||r.mine)&&(!day||r.date===day)&&[r.cr,r.faculty,r.subject,r.topic,r.mode,r.status].join(' ').toLowerCase().includes(q));
  $('historyCount').textContent=rows.length+' of '+state.records.length+' submissions';
- $('historyRows').innerHTML=records(rows);
+ $('historyRows').innerHTML=records(rows,false,true);
 }
 function subjectsOf(person){
  return (person?.subjects||'').split('\n').map(x=>x.trim()).filter(Boolean);
@@ -160,23 +220,27 @@ function facultyDetails(name){
 }
 function crView(){
  const u=state.user;
- view.innerHTML=`<div class="kicker">${esc(u.program)} · SEM ${esc(u.sem)} · SECTION ${esc(u.section)}</div><h1>${esc(u.name)}</h1><div class="card"><div class="line"><h2>Lecture details</h2><a href="#history" class="right">My submissions ↓</a></div><p>Submit within 48 hours of the actual or expected class end time (IST).</p><form id="entry"><div class="grid">${input('Lecture date · IST','date','date',state.today,'id="lectureDay" min="'+oldestDate()+'" max="'+state.today+'"')}<fieldset class="mode"><legend>Class mode</legend>${['Online','Offline'].map(m=>`<label><input required type="radio" name="mode" value="${m}">${m}</label>`).join('')}</fieldset><div class="facultyField">Faculty<input type="hidden" name="faculty" id="facultyID"><button type="button" id="chooseFaculty" aria-haspopup="dialog">Select faculty</button></div><div id="subjectField"></div></div>
+ view.innerHTML=`<div class="kicker">${esc(u.program)} · SEM ${esc(u.sem)} · SECTION ${esc(u.section)}</div><h1>${esc(u.name)}</h1><div class="card"><div class="line"><h2 id="entryHeading">Lecture details</h2><a href="#history" class="right">Class records ↓</a></div><p id="entryHelp">Submit within 48 hours of the actual or expected class end time (IST).</p><form id="entry"><div class="grid">${input('Lecture date · IST','date','date',state.today,'id="lectureDay" min="'+oldestDate()+'" max="'+state.today+'"')}<label>Lecture number<select id="lectureNo" name="lectureNo" required></select><small id="reported" role="status"></small></label><fieldset class="mode"><legend>Class mode</legend>${['Online','Offline'].map(m=>`<label><input required type="radio" name="mode" value="${m}">${m}</label>`).join('')}</fieldset><div class="facultyField">Faculty<input type="hidden" name="faculty" id="facultyID"><button type="button" id="chooseFaculty" aria-haspopup="dialog">Select faculty</button></div><div id="subjectField"></div></div>
  <label>Faculty status<select name="status" required id="status"><option value="">Select status</option><option value="Present">Present · Class held</option><option value="Absent">Absent · Class not held</option></select></label>
- <div id="missed" hidden><label>Missed class number for this subject and faculty on that date<input name="missedNo" type="number" min="1" step="1" required value="1"></label><div id="expectedTime" hidden><p>Enter when this class was due to end so we can check the 48-hour deadline.</p>${clockRow("expected","Expected end")}</div></div>
+ <div id="missed" hidden><div id="expectedTime" hidden><p>Enter when this class was due to end so we can check the 48-hour deadline.</p>${clockRow("expected","Expected end")}</div></div>
  <div id="details" hidden><div class="grid clocks">${clockRow('start','Actual start')}${clockRow('end','Actual end')}</div>
  <div class="line durations"><small>Set duration</small>${[45,50,60,90,120].map(n=>`<button type="button" data-mins="${n}">${n} min</button>`).join('')}</div><p id="duration" role="status"></p>${input('Topic covered','topic')}${select('When was attendance taken?','attendance',['','Starting of lecture','Between Lecture','End of Lecture','No attendance was taken'])}</div>
- <button class="primary">Submit class record</button></form></div><div class="card" id="history"><div class="line"><h2>My submissions</h2><a class="right" href="#entry">New entry ↑</a></div><p>All dates · Most recently submitted first</p><div class="grid"><label>Search<input id="historySearch" type="search" placeholder="Faculty, subject, topic or status"></label><label>Lecture date<input type="date" id="historyDay"></label></div><div class="line"><small id="historyCount" role="status"></small><button type="button" class="link right" id="allHistory">Clear filters</button></div><div id="historyRows"></div></div>`;
+ <button class="primary" id="saveEntry">Submit class record</button> <button type="button" id="cancelEdit" hidden>Cancel edit</button></form></div><div class="card" id="history"><div class="line"><h2>Class records</h2>${button('Refresh','refresh','','right')}</div><p>Shared with your section. Either CR may use the one edit available for each record.</p><label class="ownOnly"><input id="onlyMine" type="checkbox">Only my submissions</label><div class="grid"><label>Search<input id="historySearch" type="search" placeholder="CR, faculty, subject or topic"></label><label>Lecture date<input type="date" id="historyDay"></label></div><div class="line"><small id="historyCount" role="status"></small><button type="button" class="link right" id="allHistory">Clear filters</button></div><div id="historyRows"></div></div>`;
+ $('entry').oninput=()=>{$('entry').dataset.dirty='yes'};
+ $('cancelEdit').onclick=()=>{if(!busy){crView();$('history').scrollIntoView()}};
+ $('onlyMine').onchange=renderHistory;
  $('historyDay').onchange=$('historySearch').oninput=renderHistory;
- $('allHistory').onclick=()=>{$('historyDay').value=$('historySearch').value='';renderHistory()};
+ $('allHistory').onclick=()=>{$('onlyMine').checked=false;$('historyDay').value=$('historySearch').value='';renderHistory()};
  renderHistory();
  function expectedTime(){
- const required=$('status').value==='Absent'&&$('lectureDay').value===oldestDate();
+ const editing=state.records.find(x=>x.id===$('entry').dataset.edit);
+ const required=$('status').value==='Absent'&&(editing?!!editing.expectedEnd:$('lectureDay').value===oldestDate());
  $('expectedTime').hidden=!required;
  $('expectedTime').querySelectorAll('select').forEach(s=>s.disabled=!required);
  }
- $('lectureDay').onchange=expectedTime;
+ $('lectureDay').onchange=()=>{listLectures();expectedTime()};listLectures();
  updateSubject();$('chooseFaculty').onclick=openPicker;
- $('status').onchange=()=>{expectedTime();const hide=$('status').value!=='Present';$('missed').hidden=$('status').value!=='Absent';$('missed').querySelector('input').disabled=$('missed').hidden;$('details').hidden=hide;$('details').querySelectorAll('input,select').forEach(e=>e.disabled=hide)};
+ $('status').onchange=()=>{expectedTime();const hide=$('status').value!=='Present';$('missed').hidden=$('status').value!=='Absent';$('details').hidden=hide;$('details').querySelectorAll('input,select').forEach(e=>e.disabled=hide)};
  $('details').onchange=updateTime;
  document.querySelectorAll('[data-mins]').forEach(el=>el.onclick=()=>{
  const t=mins(readClock('start'))+Number(el.dataset.mins);
@@ -184,8 +248,8 @@ function crView(){
  });
  $('status').onchange();updateTime();
 }
-function records(rows,detail=false){
- return table(['Date','Mode','Faculty','Subject','Status','Class','Actual time','Minutes','Topic','Attendance','CR','Submitted · IST',...(detail?['CR email']:[])],rows.map(r=>[... [r.date,r.mode||(r.slot?'Scheduled '+showTime(r.slot):'—'),r.faculty,r.subject].map(esc),badge(r.status,r.status==='Present'?'good':'bad'),esc(r.program+' · '+r.sem+' '+r.section),esc(r.start?showTime(r.start)+' – '+showTime(r.end):r.missedNo?'Missed #'+r.missedNo+(r.expectedEnd?' · Due to end '+showTime(r.expectedEnd):''):'—'),...[r.minutes,r.topic||'—',r.attendance||'—',r.cr,r.submitted?.replace(/\d\d:\d\d:\d\d$/,t=>showTime(t.slice(0,5))),...(detail?[r.email||'—']:[])].map(esc)]));
+function records(rows,detail=false,shared=false){
+ return table(['Date','Lecture','Mode','Faculty','Subject','Status','Class','Actual time','Minutes','Topic','Attendance','CR','Submitted · IST',...(detail?['CR email']:[]),'Correction'],rows.map(r=>[... [r.date,r.lectureNo||'—',r.mode||(r.slot?'Scheduled '+showTime(r.slot):'—'),r.faculty,r.subject].map(esc),badge(r.status,r.status==='Present'?'good':'bad'),esc(r.program+' · '+r.sem+' '+r.section),esc(r.start?showTime(r.start)+' – '+showTime(r.end):r.missedNo?'Missed #'+r.missedNo+(r.expectedEnd?' · Due to end '+showTime(r.expectedEnd):''):'—'),...[r.minutes,r.topic||'—',r.attendance||'—',r.cr,r.submitted?.replace(/\d\d:\d\d:\d\d$/,t=>showTime(t.slice(0,5))),...(detail?[r.email||'—']:[])].map(esc),r.editedAt?'Edited by '+esc(r.editedBy)+'<br>'+esc(r.editedAt)+' IST':shared?button('Edit once','correct',r.id,'link'):'Unused']));
 }
 function adminView(){
  view.innerHTML=`<div class="kicker">ADMINISTRATION</div><h1>Class monitoring</h1><nav>${['Reports','Faculty','CR access'].map(x=>button(x,'page',x,page===x?'selected':'')).join('')}</nav><div id="panel"></div>`;
@@ -235,10 +299,11 @@ document.onclick=e=>{
  case 'sync':await syncList();break;
  case 'pick':{
  const person=state.faculty.find(x=>x.id===id);if(!person)throw Error('Please select an active faculty member.');
- const changed=$('facultyID').value!==person.id;
+ $('entry').dataset.dirty='yes';const changed=$('facultyID').value!==person.id;
  $('facultyID').value=person.id;$('chooseFaculty').textContent=person.name;updateSubject(changed);modal.close();break;
  }
  case 'logout':try{await api('logout')}finally{login()}break;
+ case 'correct':startCorrection(id);break;
  case 'details':facultyDetails(id);break;
  case 'subjects':edit(state.faculty.find(f=>f.id===id));break;
  case 'page':page=id;adminView();break;
@@ -275,6 +340,12 @@ document.onsubmit=e=>{
  if(!data.start||!data.end||data.end<=data.start)throw Error('Check class times and AM/PM.');
  if(mins(data.end)-mins(data.start)>180&&!confirm(showTime(data.start)+' – '+showTime(data.end)+' is over 3 hours. Are AM and PM correct?'))return;
  }
+ if(action==='entry'&&e.target.dataset.edit){
+ const original=state.records.find(x=>x.id===e.target.dataset.edit);
+ if(!original||original.editedAt)throw Error('This correction is no longer available.');
+ data.editId=original.id;data.lectureNo=original.lectureNo||'';
+ if(!confirm('Save this correction? Neither CR can edit this record again.'))return;
+ }
  if(action==='login'){const r=await api('login',{...data,program});token=r.token;await refresh();return}
  if(action==='changePassword'){
   if(data.newPassword.trim().length<12)throw Error('Use at least 12 characters.');
@@ -286,7 +357,11 @@ document.onsubmit=e=>{
   login();message('Password changed. Sign in again with your new password.',true);return;
  }
  if(action==='manage'&&data.kind==='faculty'&&data.id)data.previousSubjects=state.faculty.find(f=>f.id===data.id)?.subjects||'';
- const r=await api(action,data);
+ let r;
+ try{r=await api(action,data)}catch(err){
+ if(action==='entry'&&token&&$('entry')){try{await syncList()}catch{}}
+ throw err;
+ }
  modal.close();
  if(r.password){
  modal.innerHTML=`<h2>CR access activated</h2><p>${esc(data.email)} · Save this password now and share it privately. No email was sent.</p><input readonly value="${esc(r.password)}"><br>${button('Done','close','','primary')}`;
@@ -300,7 +375,7 @@ document.onsubmit=e=>{
  const field=$('directorySearch');field.value=added.name;field.oninput();
  if((added.subjects||'')!==(r.subjects||''))throw Error('Refresh to verify the subject list.');
  message(added.name+(data.id?' · Subjects updated.':' is active.')+' Clear search to see everyone.',true);
- }else message(action==='entry'?'Class report submitted.':'Directory updated.',true);
+ }else message(action==='entry'?(data.editId?'Correction saved. This record is now locked.':'Class report submitted.'):'Directory updated.',true);
  },e.submitter);
 };
 modal.onclose=()=>{if(!modal.open){modal.classList.remove('facultyDetails');modal.innerHTML=''}};

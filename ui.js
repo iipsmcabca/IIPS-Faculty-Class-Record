@@ -41,24 +41,48 @@ async function refresh(){
  if(state.user.program==='Admin')adminView();else crView();
  window.scrollTo(0,0);
 }
+const two=n=>String(n).padStart(2,'0');
+function showTime(t){
+ if(!/^\d\d:\d\d$/.test(t))return t||'—';
+ const h=Number(t.slice(0,2));return (h%12||12)+t.slice(2)+(h<12?' AM':' PM');
+}
+function clockRow(key,title){
+ const hours=Array.from({length:24},(_,i)=>(i+7)%24).map(h=>'<option value="'+two(h)+'">'+(h===0?'12 AM · midnight':h===12?'12 PM · noon':(h%12||12)+(h<12?' AM':' PM'))+' ('+two(h)+')</option>').join('');
+ return '<fieldset class="clock"><legend>'+title+' · IST</legend><div><select required aria-label="'+title+' hour" id="'+key+'H"><option value="">Hour</option>'+hours+'</select><b>:</b><select required aria-label="'+title+' minute" id="'+key+'M">'+options(Array.from({length:60},(_,i)=>two(i)),'00')+'</select></div></fieldset>';
+}
+function readClock(k){return $(k+'H').value?$(k+'H').value+':'+$(k+'M').value:''}
+function mins(t){return Number(t.slice(0,2))*60+Number(t.slice(3))}
+function updateTime(){
+ const start=readClock('start'),end=readClock('end'),d=mins(end)-mins(start);
+ $('duration').textContent=start&&end?(d>0?showTime(start)+' – '+showTime(end)+' · '+d+' min':'End must follow start. Check AM and PM.'):'Select a start time, then a duration or an exact end time.';
+ $('endH').setCustomValidity(start&&end&&d<=0?'End must follow start. Check AM and PM.':'');
+ document.querySelectorAll('[data-mins]').forEach(el=>{el.disabled=!start||mins(start)+Number(el.dataset.mins)>=1440;el.classList.toggle('selected',!!start&&!!end&&d===Number(el.dataset.mins))});
+}
 function crView(){
  const u=state.user;
- view.innerHTML=`<div class="kicker">${esc(u.program)} · SEM ${esc(u.sem)} · SECTION ${esc(u.section)}</div><h1>${esc(u.name)}</h1><div class="card"><h2>Lecture details</h2><form id="entry"><div class="grid">${input('Lecture date · IST','date','date',state.today,'readonly')}${input('Scheduled start','slot','time')}<label>Faculty<select name="faculty" required><option value="">Select faculty</option>${state.faculty.map(f=>`<option value="${esc(f.id)}">${esc(f.name)}</option>`).join('')}</select></label>${input('Subject','subject')}</div>
+ view.innerHTML=`<div class="kicker">${esc(u.program)} · SEM ${esc(u.sem)} · SECTION ${esc(u.section)}</div><h1>${esc(u.name)}</h1><div class="card"><h2>Lecture details</h2><form id="entry"><div class="grid">${input('Lecture date · IST','date','date',state.today,'readonly')}<fieldset class="mode"><legend>Class mode</legend>${['Online','Offline'].map(m=>`<label><input required type="radio" name="mode" value="${m}">${m}</label>`).join('')}</fieldset><label>Faculty<select name="faculty" required><option value="">Select faculty</option>${state.faculty.map(f=>`<option value="${esc(f.id)}">${esc(f.name)}</option>`).join('')}</select></label>${input('Subject','subject')}</div>
  <label>Faculty status<select name="status" required id="status"><option value="">Select status</option><option value="Present">Present · Class held</option><option value="Absent">Absent · Class not held</option></select></label>
- <div id="details" hidden><div class="grid">${input('Actual start','start','time')}${input('Actual end','end','time')}</div>${input('Topic covered','topic')}${select('When was attendance taken?','attendance',['','Starting of lecture','Between Lecture','End of Lecture','No attendance was taken'])}</div>
+ <div id="missed" hidden><label>Missed class number for this subject and faculty today<input name="missedNo" type="number" min="1" step="1" required value="1"></label></div>
+ <div id="details" hidden><div class="grid clocks">${clockRow('start','Actual start')}${clockRow('end','Actual end')}</div>
+ <div class="line durations"><small>Set duration</small>${[45,50,60,90,120].map(n=>`<button type="button" data-mins="${n}">${n} min</button>`).join('')}</div><p id="duration" role="status"></p>${input('Topic covered','topic')}${select('When was attendance taken?','attendance',['','Starting of lecture','Between Lecture','End of Lecture','No attendance was taken'])}</div>
  <button class="primary">Submit class record</button></form></div><div class="card"><h2>My reports today</h2>${records(state.records)}</div>`;
- $('status').onchange=()=>{const hide=$('status').value!=='Present';$('details').hidden=hide;$('details').querySelectorAll('input,select').forEach(e=>e.disabled=hide)};
- $('status').onchange();
+ $('status').onchange=()=>{const hide=$('status').value!=='Present';$('missed').hidden=$('status').value!=='Absent';$('missed').querySelector('input').disabled=$('missed').hidden;$('details').hidden=hide;$('details').querySelectorAll('input,select').forEach(e=>e.disabled=hide)};
+ $('details').onchange=updateTime;
+ document.querySelectorAll('[data-mins]').forEach(el=>el.onclick=()=>{
+ const t=mins(readClock('start'))+Number(el.dataset.mins);
+ $('endH').value=two(Math.floor(t/60));$('endM').value=two(t%60);updateTime();
+ });
+ $('status').onchange();updateTime();
 }
 function records(rows){
- return table(['Date','Slot','Faculty','Subject','Status','Class','Actual time','Minutes','Topic','Attendance','CR','Submitted · IST'],rows.map(r=>[... [r.date,r.slot,r.faculty,r.subject].map(esc),badge(r.status,r.status==='Present'?'good':'bad'),esc(r.program+' · '+r.sem+' '+r.section),esc(r.start?r.start+' – '+r.end:'—'),...[r.minutes,r.topic||'—',r.attendance||'—',r.cr,r.submitted].map(esc)]));
+ return table(['Date','Mode','Faculty','Subject','Status','Class','Actual time','Minutes','Topic','Attendance','CR','Submitted · IST'],rows.map(r=>[... [r.date,r.mode||(r.slot?'Scheduled '+showTime(r.slot):'—'),r.faculty,r.subject].map(esc),badge(r.status,r.status==='Present'?'good':'bad'),esc(r.program+' · '+r.sem+' '+r.section),esc(r.start?showTime(r.start)+' – '+showTime(r.end):r.missedNo?'Missed #'+r.missedNo:'—'),...[r.minutes,r.topic||'—',r.attendance||'—',r.cr,r.submitted?.replace(/\d\d:\d\d:\d\d$/,t=>showTime(t.slice(0,5)))].map(esc)]));
 }
 function adminView(){
  view.innerHTML=`<div class="kicker">ADMINISTRATION</div><h1>Class monitoring</h1><nav>${['Reports','Faculty','CR access'].map(x=>button(x,'page',x,page===x?'selected':'')).join('')}</nav><div id="panel"></div>`;
  const panel=$('panel');
  if(page==='Reports'){
   const choices=[...new Set([...state.faculty.map(f=>f.name),...state.records.map(r=>r.faculty)])].sort();
-  panel.innerHTML=`<form id="filters" class="grid">${select('Faculty','faculty',['All',...choices])}${select('Programme','program',['All',...programs])}${select('Semester','sem',['All',...Array.from({length:12},(_,i)=>String(i+1))])}${select('Section','section',['All',...new Set(state.records.map(r=>r.section))])}${input('From','from','date')}${input('To','to','date')}</form><div id="results"></div>`;
+  panel.innerHTML=`<form id="filters" class="grid">${select('Faculty','faculty',['All',...choices])}${select('Programme','program',['All',...programs])}${select('Class mode','mode',['All','Online','Offline'])}${select('Semester','sem',['All',...Array.from({length:12},(_,i)=>String(i+1))])}${select('Section','section',['All',...new Set(state.records.map(r=>r.section))])}${input('From','from','date')}${input('To','to','date')}</form><div id="results"></div>`;
   $('filters').onchange=report;report();return;
  }
  const faculty=page==='Faculty',items=faculty?state.faculty:state.crs;
@@ -68,7 +92,7 @@ function adminView(){
  }))}</div>`;
 }
 function report(){
- const q=Object.fromEntries(new FormData($('filters'))),rows=state.records.filter(r=>['faculty','program','sem','section'].every(k=>q[k]==='All'||r[k]===q[k])&&(!q.from||r.date>=q.from)&&(!q.to||r.date<=q.to));
+ const q=Object.fromEntries(new FormData($('filters'))),rows=state.records.filter(r=>['faculty','program','sem','section','mode'].every(k=>q[k]==='All'||r[k]===q[k])&&(!q.from||r.date>=q.from)&&(!q.to||r.date<=q.to));
  const present=rows.filter(r=>r.status==='Present').length,totals=new Map();
  rows.forEach(r=>{const a=totals.get(r.faculty)||[0,0,0];a[r.status==='Present'?0:1]++;a[2]+=Number(r.minutes);totals.set(r.faculty,a)});
  $('results').innerHTML='<div class="line">'+[['Reported',rows.length],['Present',present],['Absent',rows.length-present],['Minutes taught',rows.reduce((s,r)=>s+Number(r.minutes),0)]].map(([k,n])=>`<div class="stat"><small>${k}</small><b>${n}</b></div>`).join('')+'</div><div class="card"><h2>Faculty summary</h2><p>Only submitted reports are counted. Missing reports do not count as absences.</p>'+table(['Faculty','Present','Absent','Minutes taught'],Array.from(totals,([k,a])=>[esc(k),...a]))+'</div><div class="card"><h2>Class records</h2>'+records(rows)+'</div>';
@@ -116,6 +140,11 @@ document.onsubmit=e=>{
  const data=Object.fromEntries(new FormData(e.target)),action=e.target.getAttribute('id');
  if(action==='filters')return;
  task(async()=>{
+ if(action==='entry'&&data.status==='Present'){
+ data.start=readClock('start');data.end=readClock('end');
+ if(!data.start||!data.end||data.end<=data.start)throw Error('Check class times and AM/PM.');
+ if(mins(data.end)-mins(data.start)>180&&!confirm(showTime(data.start)+' – '+showTime(data.end)+' is over 3 hours. Are AM and PM correct?'))return;
+ }
  if(action==='login'){const r=await api('login',{...data,program});token=r.token;await refresh();return}
  if(action==='changePassword'){
   $('err').textContent='';

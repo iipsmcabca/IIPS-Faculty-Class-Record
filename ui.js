@@ -2,6 +2,18 @@ const $=id=>document.getElementById(id),view=$('view'),modal=$('modal'),programs
 const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;');
 const options=(arr,v)=>arr.map(x=>`<option ${x===v?'selected':''}>${esc(x)}</option>`).join('');
 const input=(label,name,type='text',v='',extra='')=>`<label>${label}<input required type="${type}" name="${name}" value="${esc(v)}" ${extra}></label>`;
+function passwordField(label,name,attrs){
+ const id='pw-'+name;
+ return `<div class="passwordField"><label for="${id}">${label}</label><div><input required type="password" name="${name}" id="${id}" ${attrs}><button type="button" class="reveal" aria-controls="${id}" aria-label="Show ${label.toLowerCase()}" data-label="${label.toLowerCase()}">Show</button></div></div>`;
+}
+function concealPasswords(){
+ document.querySelectorAll('.reveal').forEach(b=>{
+ const field=$(b.getAttribute('aria-controls'));if(!field)return;
+ field.type='password';b.textContent='Show';b.setAttribute('aria-label','Show '+b.dataset.label);
+ });
+}
+document.addEventListener('visibilitychange',()=>{if(document.hidden)concealPasswords()});
+document.addEventListener('submit',concealPasswords,true);
 const select=(label,name,arr,v)=>`<label>${label}<select required name="${name}">${options(arr,v)}</select></label>`;
 const button=(label,act,id='',cls='')=>`<button type="button" class="${cls}" data-act="${act}" data-id="${esc(id)}">${label}</button>`;
 const table=(headers,rows)=>rows.length?`<div class="scroll"><table class="${headers[0]==='Faculty'?'summaryTable':headers[0]==='Date'?'recordsTable':'directoryTable'}"><thead><tr>${headers.map(h=>'<th>'+h+'</th>').join('')}</tr></thead><tbody>${rows.map(r=>'<tr>'+r.map((x,i)=>'<td data-label="'+esc(headers[i])+'"><div>'+x+'</div></td>').join('')+'</tr>').join('')}</tbody></table></div>`:'<p>No matching records.</p>';
@@ -32,7 +44,7 @@ function login(){
  $('account').innerHTML=button(admin?'CR sign in':'Admin sign in','program',admin?'MCA':'Admin','link');
  view.innerHTML=`<div class="login"><div class="card"><div class="kicker">${admin?'ADMINISTRATION':'CLASS REPRESENTATIVE'}</div><h1>${admin?'Admin sign in':'Record a class'}</h1><p>${admin?'Review class reports and manage access.':'Select your programme and sign in.'}</p>
  ${admin?'':'<nav>'+programs.map(x=>button(x,'program',x,x===program?'selected':'')).join('')+'</nav>'}
- <form id="login">${input('Email address','email','email','','autocomplete="username"')}${input('Password','password','password','','autocomplete="current-password"')}<button class="primary">Sign in &nbsp; →</button></form>
+ <form id="login">${input('Email address','email','email','','autocomplete="username"')}${passwordField('Password','password','autocomplete="current-password"')}<button class="primary">Sign in &nbsp; →</button></form>
  ${API==='DEMO'?'<br>'+button('Preview '+program+' workspace','preview') :''}</div><p>Submit on the same day after each class or at day’s end. If absent, confirm details with classmates. Report errors to the department.</p></div>`;
 }
 const nameKey=s=>String(s).toLowerCase().replace(/^(dr|mr|mrs|ms|prof)\.?\s+/,'').replace(/\s+/g,' ').trim();
@@ -81,7 +93,7 @@ async function syncList(){
 }
 async function refresh(){
  state=await api('state');state.faculty.sort(byName);lastSync=Date.now();
- $('account').innerHTML=button('Refresh','refresh','','link')+(state.user.program==='Admin'?button('Change password','password'):'')+button('Sign out','logout');
+ $('account').innerHTML=button('Refresh','refresh','','link')+button('Change password','password')+button('Sign out','logout');
  if(state.user.program==='Admin')adminView();else crView();
  window.scrollTo(0,0);
 }
@@ -154,6 +166,12 @@ function edit(x={}){
  modal.showModal();
 }
 document.onclick=e=>{
+ const toggle=e.target.closest('.reveal');
+ if(toggle){
+ const field=$(toggle.getAttribute('aria-controls')),show=field.type==='password';
+ field.type=show?'text':'password';toggle.textContent=show?'Hide':'Show';
+ toggle.setAttribute('aria-label',toggle.textContent+' '+toggle.dataset.label);return;
+ }
  const btn=e.target.closest('button[data-act]');if(!btn||busy)return;
  const {act,id}=btn.dataset;
  task(async()=>{
@@ -170,12 +188,12 @@ document.onclick=e=>{
  case 'page':page=id;adminView();break;
  case 'close':modal.close();modal.innerHTML='';break;
  case 'password':
- if(state?.user?.program!=='Admin')return;
- modal.innerHTML=`<form id="changePassword"><h2>Change admin password</h2>
- <p>Use 12 to 128 characters. All admin sessions will end after you save.</p>
- ${input('Current password','currentPassword','password','','autocomplete="current-password"')}
- ${input('New password','newPassword','password','','autocomplete="new-password" minlength="12" maxlength="128"')}
- ${input('Confirm new password','confirmPassword','password','','autocomplete="new-password" minlength="12" maxlength="128"')}
+ if(!state?.user)return;
+ modal.innerHTML=`<form id="changePassword"><h2>Change password</h2>
+ <p>Use 12 to 128 characters. A memorable phrase works. Saving signs you out on all devices.</p>
+ ${passwordField('Current password','currentPassword','autocomplete="current-password"')}
+ ${passwordField('New password','newPassword','autocomplete="new-password" minlength="12" maxlength="128"')}
+ ${passwordField('Confirm new password','confirmPassword','autocomplete="new-password" minlength="12" maxlength="128"')}
  <p class="bad" id="err" role="alert"></p><button class="primary">Save password</button> ${button('Cancel','close')}</form>`;
  modal.showModal();break;
  case 'add':edit();break;
@@ -202,6 +220,7 @@ document.onsubmit=e=>{
  }
  if(action==='login'){const r=await api('login',{...data,program});token=r.token;await refresh();return}
  if(action==='changePassword'){
+  if(data.newPassword.trim().length<12)throw Error('Use at least 12 characters.');
   $('err').textContent='';
   if(data.newPassword!==data.confirmPassword)throw Error('New passwords do not match.');
   if(data.currentPassword===data.newPassword)throw Error('Choose a different password.');

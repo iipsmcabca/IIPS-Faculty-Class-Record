@@ -117,18 +117,7 @@ function updateTime(){
 function oldestDate(){
  return new Date(Date.parse(state.today+'T00:00:00Z')-172800000).toISOString().slice(0,10);
 }
-function listLectures(){
- const form=$('entry'),select=$('lectureNo');
- if(!form||form.dataset.edit)return;
- const used=new Map(state.records.filter(r=>r.date===$('lectureDay').value&&r.lectureNo).map(r=>[String(r.lectureNo),r]));
- const last=select.value;
- select.innerHTML='<option value="">Select lecture number</option>'+Array.from({length:Math.min(99,Math.max(12,...[...used.keys()].map(Number).filter(Number.isFinite).map(n=>n+1)))},(_,i)=>{
- const n=String(i+1),r=used.get(n);
- return '<option value="'+n+'" '+(r?'disabled':'')+'>Lecture '+n+(r?' · Reported by '+esc(r.cr):'')+'</option>';
- }).join('');
- select.value=used.has(last)?'':last;
- $('reported').textContent=last&&used.has(last)?'Lecture '+last+' was already submitted by '+used.get(last).cr+'. See Class records.':used.size?'Already recorded for this date — '+[...used.keys()].sort((a,b)=>a-b).join(', '):'Use the lecture number from your section’s timetable.';
-}
+function listLectures(){}
 function startCorrection(id){
  const r=state.records.find(x=>x.id===id);
  if(!r||r.editedAt||state.user.program==='Admin')return;
@@ -137,10 +126,9 @@ function startCorrection(id){
  const form=$('entry');
  form.dataset.edit=r.id;
  $('entryHeading').textContent='Edit class record';
- $('entryHelp').textContent='One correction is shared by both CRs. The date, lecture number and original submitter stay fixed.';
+ $('entryHelp').textContent='One correction is shared by both CRs. The date and original submitter stay fixed.';
  $('lectureDay').removeAttribute('min');$('lectureDay').value=r.date;$('lectureDay').readOnly=true;
- $('lectureNo').innerHTML='<option>'+esc(r.lectureNo?'Lecture '+r.lectureNo:'Earlier record')+'</option>';$('lectureNo').disabled=true;
- $('reported').textContent='Submitted by '+r.cr;
+ $('entryHelp').textContent+=' Submitted by '+r.cr+'.';
  const f=state.faculty.find(x=>x.name===r.faculty);
  if(f){
  $('facultyID').value=f.id;$('chooseFaculty').textContent=f.name;updateSubject();
@@ -220,12 +208,12 @@ function facultyDetails(name){
 }
 function crView(){
  const u=state.user;
- view.innerHTML=`<div class="kicker">${esc(u.program)} · SEM ${esc(u.sem)} · SECTION ${esc(u.section)}</div><h1>${esc(u.name)}</h1><div class="card"><div class="line"><h2 id="entryHeading">Lecture details</h2><a href="#history" class="right">Class records ↓</a></div><p id="entryHelp">Submit within 48 hours of the actual or expected class end time (IST).</p><form id="entry"><div class="grid">${input('Lecture date · IST','date','date',state.today,'id="lectureDay" min="'+oldestDate()+'" max="'+state.today+'"')}<label>Lecture number<select id="lectureNo" name="lectureNo" required></select><small id="reported" role="status"></small></label><fieldset class="mode"><legend>Class mode</legend>${['Online','Offline'].map(m=>`<label><input required type="radio" name="mode" value="${m}">${m}</label>`).join('')}</fieldset><div class="facultyField">Faculty<input type="hidden" name="faculty" id="facultyID"><button type="button" id="chooseFaculty" aria-haspopup="dialog">Select faculty</button></div><div id="subjectField"></div></div>
+ view.innerHTML=`<div class="kicker">${esc(u.program)} · SEM ${esc(u.sem)} · SECTION ${esc(u.section)}</div><h1>${esc(u.name)}</h1><div class="card"><div class="line"><h2 id="entryHeading">Class details</h2><a href="#history" class="right">Class records ↓</a></div><p id="entryHelp">Submit within 48 hours of the actual or expected class end time (IST).</p><form id="entry"><div class="grid">${input('Class date · IST','date','date',state.today,'id="lectureDay" min="'+oldestDate()+'" max="'+state.today+'"')}<fieldset class="mode"><legend>Class mode</legend>${['Online','Offline'].map(m=>`<label><input required type="radio" name="mode" value="${m}">${m}</label>`).join('')}</fieldset><div class="facultyField">Faculty<input type="hidden" name="faculty" id="facultyID"><button type="button" id="chooseFaculty" aria-haspopup="dialog">Select faculty</button></div><div id="subjectField"></div></div>
  <label>Faculty status<select name="status" required id="status"><option value="">Select status</option><option value="Present">Present · Class held</option><option value="Absent">Absent · Class not held</option></select></label>
  <div id="missed" hidden><div id="expectedTime" hidden><p>Enter when this class was due to end so we can check the 48-hour deadline.</p>${clockRow("expected","Expected end")}</div></div>
  <div id="details" hidden><div class="grid clocks">${clockRow('start','Actual start')}${clockRow('end','Actual end')}</div>
  <div class="line durations"><small>Set duration</small>${[45,50,60,90,120].map(n=>`<button type="button" data-mins="${n}">${n} min</button>`).join('')}</div><p id="duration" role="status"></p>${input('Topic covered','topic')}${select('When was attendance taken?','attendance',['','Starting of lecture','Between Lecture','End of Lecture','No attendance was taken'])}</div>
- <button class="primary" id="saveEntry">Submit class record</button> <button type="button" id="cancelEdit" hidden>Cancel edit</button></form></div><div class="card" id="history"><div class="line"><h2>Class records</h2>${button('Refresh','refresh','','right')}</div><p>Shared with your section. Either CR may use the one edit available for each record.</p><label class="ownOnly"><input id="onlyMine" type="checkbox">Only my submissions</label><div class="grid"><label>Search<input id="historySearch" type="search" placeholder="CR, faculty, subject or topic"></label><label>Lecture date<input type="date" id="historyDay"></label></div><div class="line"><small id="historyCount" role="status"></small><button type="button" class="link right" id="allHistory">Clear filters</button></div><div id="historyRows"></div></div>`;
+ <button class="primary" id="saveEntry">Submit class record</button> <button type="button" id="cancelEdit" hidden>Cancel edit</button></form></div><div class="card" id="history"><div class="line"><h2>Class records</h2>${button('Refresh','refresh','','right')}</div><p>Shared with your section. Either CR may use the one edit available for each record.</p><label class="ownOnly"><input id="onlyMine" type="checkbox">Only my submissions</label><div class="grid"><label>Search<input id="historySearch" type="search" placeholder="CR, faculty, subject or topic"></label><label>Class date<input type="date" id="historyDay"></label></div><div class="line"><small id="historyCount" role="status"></small><button type="button" class="link right" id="allHistory">Clear filters</button></div><div id="historyRows"></div></div>`;
  $('entry').oninput=()=>{$('entry').dataset.dirty='yes'};
  $('cancelEdit').onclick=()=>{if(!busy){crView();$('history').scrollIntoView()}};
  $('onlyMine').onchange=renderHistory;
@@ -249,7 +237,9 @@ function crView(){
  $('status').onchange();updateTime();
 }
 function records(rows,detail=false,shared=false){
- return table(['Date','Lecture','Mode','Faculty','Subject','Status','Class','Actual time','Minutes','Topic','Attendance','CR','Submitted · IST',...(detail?['CR email']:[]),'Correction'],rows.map(r=>[... [r.date,r.lectureNo||'—',r.mode||(r.slot?'Scheduled '+showTime(r.slot):'—'),r.faculty,r.subject].map(esc),badge(r.status,r.status==='Present'?'good':'bad'),esc(r.program+' · '+r.sem+' '+r.section),esc(r.start?showTime(r.start)+' – '+showTime(r.end):r.missedNo?'Missed #'+r.missedNo+(r.expectedEnd?' · Due to end '+showTime(r.expectedEnd):''):'—'),...[r.minutes,r.topic||'—',r.attendance||'—',r.cr,r.submitted?.replace(/\d\d:\d\d:\d\d$/,t=>showTime(t.slice(0,5))),...(detail?[r.email||'—']:[])].map(esc),r.editedAt?'Edited by '+esc(r.editedBy)+'<br>'+esc(r.editedAt)+' IST':shared?button('Edit once','correct',r.id,'link'):'Unused']));
+ const drop=shared?1:-1,cut=a=>drop<0?a:a.filter((_,i)=>i!==drop);
+ return table(cut(['Date','Lecture','Mode','Faculty','Subject','Status','Class','Actual time','Minutes','Topic','Attendance','CR','Submitted · IST',...(detail?['CR email']:[]),'Correction']),rows.map(r=>cut([... [r.date,r.lectureNo||'—',r.mode||(r.slot?'Scheduled '+showTime(r.slot):'—'),r.faculty,r.subject].map(esc),badge(r.status,r.status==='Present'?'good':'bad'),esc(r.program+' · '+r.sem+' '+r.section),esc(r.start?showTime(r.start)+' – '+showTime(r.end):r.missedNo?'Missed #'+r.missedNo+(r.expectedEnd?' · Due to end '+showTime(r.expectedEnd):''):'—'),...[r.minutes,r.topic||'—',r.attendance||'—',r.cr,r.submitted?.replace(/\d\d:\d\d:\d\d$/,t=>showTime(t.slice(0,5))),...(detail?[r.email||'—']:[])].map(esc),r.editedAt?'Edited by '+esc(r.editedBy)+'<br>'+esc(r.editedAt)+' IST':shared?button('Edit once','correct',r.id,'link'):'Unused'])));
+
 }
 function adminView(){
  view.innerHTML=`<div class="kicker">ADMINISTRATION</div><h1>Class monitoring</h1><nav>${['Reports','Faculty','CR access'].map(x=>button(x,'page',x,page===x?'selected':'')).join('')}</nav><div id="panel"></div>`;
@@ -343,7 +333,7 @@ document.onsubmit=e=>{
  if(action==='entry'&&e.target.dataset.edit){
  const original=state.records.find(x=>x.id===e.target.dataset.edit);
  if(!original||original.editedAt)throw Error('This correction is no longer available.');
- data.editId=original.id;data.lectureNo=original.lectureNo||'';
+ data.editId=original.id;
  if(!confirm('Save this correction? Neither CR can edit this record again.'))return;
  }
  if(action==='login'){const r=await api('login',{...data,program});token=r.token;await refresh();return}

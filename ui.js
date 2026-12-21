@@ -166,6 +166,7 @@ async function checkSharedHistory(){
 setInterval(checkSharedHistory,60000);
 document.addEventListener('visibilitychange',checkSharedHistory);
 function renderHistory(){
+ if(!$('historyRows'))return;
  const q=$('historySearch').value.trim().toLowerCase(),day=$('historyDay').value;
  const rows=state.records.filter(r=>(!$('onlyMine').checked||r.mine)&&(!day||r.date===day)&&[r.cr,r.faculty,r.subject,r.topic,r.mode,r.status].join(' ').toLowerCase().includes(q));
  $('historyCount').textContent=rows.length+' of '+state.records.length+' submissions';
@@ -208,18 +209,14 @@ function facultyDetails(name){
 }
 function crView(){
  const u=state.user;
- view.innerHTML=`<div class="kicker">${esc(u.program)} · SEM ${esc(u.sem)} · SECTION ${esc(u.section)}</div><h1>${esc(u.name)}</h1><div class="card"><div class="line"><h2 id="entryHeading">Class details</h2><a href="#history" class="right">Class records ↓</a></div><p id="entryHelp">Submit within 48 hours of the actual or expected class end time (IST).</p><form id="entry"><div class="grid">${input('Class date · IST','date','date',state.today,'id="lectureDay" min="'+oldestDate()+'" max="'+state.today+'"')}<fieldset class="mode"><legend>Class mode</legend>${['Online','Offline'].map(m=>`<label><input required type="radio" name="mode" value="${m}">${m}</label>`).join('')}</fieldset><div class="facultyField">Faculty<input type="hidden" name="faculty" id="facultyID"><button type="button" id="chooseFaculty" aria-haspopup="dialog">Select faculty</button></div><div id="subjectField"></div></div>
+ view.innerHTML=`<div class="kicker">${esc(u.program)} · SEM ${esc(u.sem)} · SECTION ${esc(u.section)}</div><h1>${esc(u.name)}</h1><div class="card"><div class="line"><h2 id="entryHeading">Class details</h2></div><p id="entryHelp">Submit within 48 hours of the actual or expected class end time (IST).</p><form id="entry"><div class="grid">${input('Class date · IST','date','date',state.today,'id="lectureDay" min="'+oldestDate()+'" max="'+state.today+'"')}<fieldset class="mode"><legend>Class mode</legend>${['Online','Offline'].map(m=>`<label><input required type="radio" name="mode" value="${m}">${m}</label>`).join('')}</fieldset><div class="facultyField">Faculty<input type="hidden" name="faculty" id="facultyID"><button type="button" id="chooseFaculty" aria-haspopup="dialog">Select faculty</button></div><div id="subjectField"></div></div>
  <label>Faculty status<select name="status" required id="status"><option value="">Select status</option><option value="Present">Present · Class held</option><option value="Absent">Absent · Class not held</option></select></label>
  <div id="missed" hidden><div id="expectedTime" hidden><p>Enter when this class was due to end so we can check the 48-hour deadline.</p>${clockRow("expected","Expected end")}</div></div>
  <div id="details" hidden><div class="grid clocks">${clockRow('start','Actual start')}${clockRow('end','Actual end')}</div>
  <div class="line durations"><small>Set duration</small>${[45,50,60,90,120].map(n=>`<button type="button" data-mins="${n}">${n} min</button>`).join('')}</div><p id="duration" role="status"></p>${input('Topic covered','topic')}${select('When was attendance taken?','attendance',['','Starting of lecture','Between Lecture','End of Lecture','No attendance was taken'])}</div>
- <button class="primary" id="saveEntry">Submit class record</button> <button type="button" id="cancelEdit" hidden>Cancel edit</button></form></div><div class="card" id="history"><div class="line"><h2>Class records</h2>${button('Refresh','refresh','','right')}</div><p>Shared with your section. Either CR may use the one edit available for each record.</p><label class="ownOnly"><input id="onlyMine" type="checkbox">Only my submissions</label><div class="grid"><label>Search<input id="historySearch" type="search" placeholder="CR, faculty, subject or topic"></label><label>Class date<input type="date" id="historyDay"></label></div><div class="line"><small id="historyCount" role="status"></small><button type="button" class="link right" id="allHistory">Clear filters</button></div><div id="historyRows"></div></div>`;
+ <button class="primary" id="saveEntry">Submit class record</button> <button type="button" id="cancelEdit" hidden>Cancel edit</button></form></div>`;
  $('entry').oninput=()=>{$('entry').dataset.dirty='yes'};
- $('cancelEdit').onclick=()=>{if(!busy){crView();$('history').scrollIntoView()}};
- $('onlyMine').onchange=renderHistory;
- $('historyDay').onchange=$('historySearch').oninput=renderHistory;
- $('allHistory').onclick=()=>{$('onlyMine').checked=false;$('historyDay').value=$('historySearch').value='';renderHistory()};
- renderHistory();
+ $('cancelEdit').onclick=()=>{if(!busy)crView()};
  function expectedTime(){
  const editing=state.records.find(x=>x.id===$('entry').dataset.edit);
  const required=$('status').value==='Absent'&&(editing?!!editing.expectedEnd:$('lectureDay').value===oldestDate());

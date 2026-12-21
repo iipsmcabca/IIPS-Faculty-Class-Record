@@ -4,7 +4,7 @@ const options=(arr,v)=>arr.map(x=>`<option ${x===v?'selected':''}>${esc(x)}</opt
 const input=(label,name,type='text',v='',extra='')=>`<label>${label}<input required type="${type}" name="${name}" value="${esc(v)}" ${extra}></label>`;
 const select=(label,name,arr,v)=>`<label>${label}<select required name="${name}">${options(arr,v)}</select></label>`;
 const button=(label,act,id='',cls='')=>`<button type="button" class="${cls}" data-act="${act}" data-id="${esc(id)}">${label}</button>`;
-const table=(headers,rows)=>rows.length?`<div class="scroll"><table><thead><tr>${headers.map(h=>'<th>'+h+'</th>').join('')}</tr></thead><tbody>${rows.map(r=>'<tr>'+r.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')}</tbody></table></div>`:'<p>No matching records.</p>';
+const table=(headers,rows)=>rows.length?`<div class="scroll"><table class="${headers[0]==='Faculty'?'summaryTable':headers[0]==='Date'?'recordsTable':'directoryTable'}"><thead><tr>${headers.map(h=>'<th>'+h+'</th>').join('')}</tr></thead><tbody>${rows.map(r=>'<tr>'+r.map((x,i)=>'<td data-label="'+esc(headers[i])+'"><div>'+x+'</div></td>').join('')+'</tr>').join('')}</tbody></table></div>`:'<p>No matching records.</p>';
 const badge=(s,c)=>`<span class="pill ${c}">${esc(s)}</span>`;
 let state,program='MCA',page='Reports',token='',busy=false;
 function message(text='',good=false){$('msg').textContent=text;$('msg').className=good?'good':'bad'}
@@ -35,8 +35,52 @@ function login(){
  <form id="login">${input('Email address','email','email','','autocomplete="username"')}${input('Password','password','password','','autocomplete="current-password"')}<button class="primary">Sign in &nbsp; →</button></form>
  ${API==='DEMO'?'<br>'+button('Preview '+program+' workspace','preview') :''}</div><p>Submit on the same day after each class or at day’s end. If absent, confirm details with classmates. Report errors to the department.</p></div>`;
 }
+const nameKey=s=>String(s).toLowerCase().replace(/^(dr|mr|mrs|ms|prof)\.?\s+/,'').replace(/\s+/g,' ').trim();
+const byName=(a,b)=>nameKey(a.name).localeCompare(nameKey(b.name),'en-IN');
+let lastSync=0;
+function searchRows(id){
+ const field=$(id),container=field.closest('.card'),rows=[...container.querySelectorAll('tbody tr')];
+ field.oninput=()=>{
+  const query=field.value.trim().toLowerCase();
+  let n=0;
+  rows.forEach(row=>{row.hidden=!row.cells[0].textContent.toLowerCase().includes(query);if(!row.hidden)n++});
+  $(id+'Count').textContent=n+' of '+rows.length;
+ };
+ field.oninput();
+}
+function searchField(id,label){
+ return '<label class="searchLabel">'+label+' <small id="'+id+'Count" aria-live="polite"></small><input type="search" autocomplete="off" placeholder="Type part of a name" id="'+id+'"></label>';
+}
+function fillPicker(){
+ const query=$('findPerson').value.trim().toLowerCase();
+ const items=state.faculty.filter(x=>x.name.toLowerCase().includes(query));
+ $('pickerList').innerHTML=items.map(x=>button(esc(x.name),'pick',x.id,$('facultyID').value===x.id?'selected':'')).join('')||'<p>No matching faculty. Try another spelling or refresh the list.</p>';
+ $('findPersonCount').textContent=items.length+' of '+state.faculty.length;
+}
+function openPicker(){
+ modal.innerHTML='<div class="line"><h2>Select faculty</h2>'+button('Close','close','','right')+'</div>'+searchField('findPerson','Search faculty')+'<div class="line">'+button('Refresh list','sync')+'<small id="pickerNote" role="status"></small></div><p id="err" class="bad"></p><div id="pickerList"></div>';
+ $('findPerson').oninput=fillPicker;fillPicker();modal.showModal();$('findPerson').focus();
+ if(Date.now()-lastSync>10000)syncList().catch(e=>{if($('pickerNote'))$('pickerNote').textContent=e.message});
+}
+let syncing;
+async function syncList(){
+ if(syncing)return syncing;
+ const old=state,session=token;
+ if($('pickerNote'))$('pickerNote').textContent='Updating…';
+ syncing=(async()=>{
+ const latest=await api('state');
+ if(session!==token||state!==old||!$('entry'))return;
+ if(latest.today!==state.today){modal.close();await refresh();message('A new day has started. Please re-enter the class.');return}
+ state=latest;state.faculty.sort(byName);lastSync=Date.now();
+ const selected=$('facultyID').value;
+ if(selected&&!state.faculty.some(x=>x.id===selected)){$('facultyID').value='';$('chooseFaculty').textContent='Select faculty';message('The previous selection is no longer active. Select another faculty member.')}
+ $('todayRows').innerHTML=records(state.records);
+ if($('findPerson')){fillPicker();$('pickerNote').textContent='Updated just now'}
+ })();
+ try{await syncing}finally{syncing=null}
+}
 async function refresh(){
- state=await api('state');
+ state=await api('state');state.faculty.sort(byName);lastSync=Date.now();
  $('account').innerHTML=button('Refresh','refresh','','link')+(state.user.program==='Admin'?button('Change password','password'):'')+button('Sign out','logout');
  if(state.user.program==='Admin')adminView();else crView();
  window.scrollTo(0,0);
@@ -60,12 +104,13 @@ function updateTime(){
 }
 function crView(){
  const u=state.user;
- view.innerHTML=`<div class="kicker">${esc(u.program)} · SEM ${esc(u.sem)} · SECTION ${esc(u.section)}</div><h1>${esc(u.name)}</h1><div class="card"><h2>Lecture details</h2><form id="entry"><div class="grid">${input('Lecture date · IST','date','date',state.today,'readonly')}<fieldset class="mode"><legend>Class mode</legend>${['Online','Offline'].map(m=>`<label><input required type="radio" name="mode" value="${m}">${m}</label>`).join('')}</fieldset><label>Faculty<select name="faculty" required><option value="">Select faculty</option>${state.faculty.map(f=>`<option value="${esc(f.id)}">${esc(f.name)}</option>`).join('')}</select></label>${input('Subject','subject')}</div>
+ view.innerHTML=`<div class="kicker">${esc(u.program)} · SEM ${esc(u.sem)} · SECTION ${esc(u.section)}</div><h1>${esc(u.name)}</h1><div class="card"><h2>Lecture details</h2><form id="entry"><div class="grid">${input('Lecture date · IST','date','date',state.today,'readonly')}<fieldset class="mode"><legend>Class mode</legend>${['Online','Offline'].map(m=>`<label><input required type="radio" name="mode" value="${m}">${m}</label>`).join('')}</fieldset><div class="facultyField">Faculty<input type="hidden" name="faculty" id="facultyID"><button type="button" id="chooseFaculty" aria-haspopup="dialog">Select faculty</button></div>${input('Subject','subject')}</div>
  <label>Faculty status<select name="status" required id="status"><option value="">Select status</option><option value="Present">Present · Class held</option><option value="Absent">Absent · Class not held</option></select></label>
  <div id="missed" hidden><label>Missed class number for this subject and faculty today<input name="missedNo" type="number" min="1" step="1" required value="1"></label></div>
  <div id="details" hidden><div class="grid clocks">${clockRow('start','Actual start')}${clockRow('end','Actual end')}</div>
  <div class="line durations"><small>Set duration</small>${[45,50,60,90,120].map(n=>`<button type="button" data-mins="${n}">${n} min</button>`).join('')}</div><p id="duration" role="status"></p>${input('Topic covered','topic')}${select('When was attendance taken?','attendance',['','Starting of lecture','Between Lecture','End of Lecture','No attendance was taken'])}</div>
- <button class="primary">Submit class record</button></form></div><div class="card"><h2>My reports today</h2>${records(state.records)}</div>`;
+ <button class="primary">Submit class record</button></form></div><div class="card"><h2>My reports today</h2><div id="todayRows">${records(state.records)}</div></div>`;
+ $('chooseFaculty').onclick=openPicker;
  $('status').onchange=()=>{const hide=$('status').value!=='Present';$('missed').hidden=$('status').value!=='Absent';$('missed').querySelector('input').disabled=$('missed').hidden;$('details').hidden=hide;$('details').querySelectorAll('input,select').forEach(e=>e.disabled=hide)};
  $('details').onchange=updateTime;
  document.querySelectorAll('[data-mins]').forEach(el=>el.onclick=()=>{
@@ -82,20 +127,24 @@ function adminView(){
  const panel=$('panel');
  if(page==='Reports'){
   const choices=[...new Set([...state.faculty.map(f=>f.name),...state.records.map(r=>r.faculty)])].sort();
-  panel.innerHTML=`<form id="filters" class="grid">${select('Faculty','faculty',['All',...choices])}${select('Programme','program',['All',...programs])}${select('Class mode','mode',['All','Online','Offline'])}${select('Semester','sem',['All',...Array.from({length:12},(_,i)=>String(i+1))])}${select('Section','section',['All',...new Set(state.records.map(r=>r.section))])}${input('From','from','date')}${input('To','to','date')}</form><div id="results"></div>`;
+  panel.innerHTML=`<details id="filterBox" ${matchMedia("(min-width: 721px)").matches?"open":""}><summary>Report filters</summary><form id="filters" class="grid">${select('Faculty','faculty',['All',...choices])}${select('Programme','program',['All',...programs])}${select('Class mode','mode',['All','Online','Offline'])}${select('Semester','sem',['All',...Array.from({length:12},(_,i)=>String(i+1))])}${select('Section','section',['All',...new Set(state.records.map(r=>r.section))])}${input('From','from','date')}${input('To','to','date')}</form></details><div id="results"></div>`;
   $('filters').onchange=report;report();return;
  }
  const faculty=page==='Faculty',items=faculty?state.faculty:state.crs;
- panel.innerHTML=`<div class="card"><div class="line"><h2>${faculty?'Faculty directory':'Class representatives'}</h2>${button(faculty?'+ Add faculty':'+ Add CR','add','','primary right')}</div><p>Removing someone keeps historical reports intact.</p>${table(faculty?['Name','Status','Actions']:['Name','Class','Email','Status','Actions'],items.map(x=>{
+ panel.innerHTML=`<div class="card"><div class="line"><h2>${faculty?'Faculty directory':'Class representatives'}</h2>${button(faculty?'+ Add faculty':'+ Add CR','add','','primary right')}</div><p>Removing someone keeps historical reports intact.</p>${searchField('directorySearch',faculty?'Search faculty':'Search CRs')}${table(faculty?['Name','Status','Actions']:['Name','Class','Email','Status','Actions'],items.map(x=>{
  const active=x.active==='yes',pending=!faculty&&!x.email&&x.active!=='archived';
  return [esc(x.name),...(faculty?[]:[esc(x.program+' · '+x.sem+' '+x.section),esc(x.email||'—')]),badge(active?'Active':pending?'Pending':'Removed',active?'good':''), (faculty?'':button(pending?'Set up':'Edit / reset','edit',x.id))+button(active||pending?'Remove':'Restore','toggle',x.id)];
  }))}</div>`;
+ searchRows('directorySearch');
 }
 function report(){
  const q=Object.fromEntries(new FormData($('filters'))),rows=state.records.filter(r=>['faculty','program','sem','section','mode'].every(k=>q[k]==='All'||r[k]===q[k])&&(!q.from||r.date>=q.from)&&(!q.to||r.date<=q.to));
- const present=rows.filter(r=>r.status==='Present').length,totals=new Map();
+ const count=Object.values(q).filter(x=>x&&x!=='All').length;
+ $('filterBox').querySelector('summary').textContent='Report filters'+(count?' · '+count+' active':'');
+ const present=rows.filter(r=>r.status==='Present').length,totals=new Map(state.faculty.filter(f=>f.active==='yes'&&(q.faculty==='All'||q.faculty===f.name)).map(f=>[f.name,[0,0,0]]));
  rows.forEach(r=>{const a=totals.get(r.faculty)||[0,0,0];a[r.status==='Present'?0:1]++;a[2]+=Number(r.minutes);totals.set(r.faculty,a)});
- $('results').innerHTML='<div class="line">'+[['Reported',rows.length],['Present',present],['Absent',rows.length-present],['Minutes taught',rows.reduce((s,r)=>s+Number(r.minutes),0)]].map(([k,n])=>`<div class="stat"><small>${k}</small><b>${n}</b></div>`).join('')+'</div><div class="card"><h2>Faculty summary</h2><p>Only submitted reports are counted. Missing reports do not count as absences.</p>'+table(['Faculty','Present','Absent','Minutes taught'],Array.from(totals,([k,a])=>[esc(k),...a]))+'</div><div class="card"><h2>Class records</h2>'+records(rows)+'</div>';
+ $('results').innerHTML='<div class="line stats">'+[['Reported',rows.length],['Present',present],['Absent',rows.length-present],['Minutes taught',rows.reduce((s,r)=>s+Number(r.minutes),0)]].map(([k,n])=>`<div class="stat"><small>${k}</small><b>${n}</b></div>`).join('')+'</div><div class="card"><div class="line"><h2>Faculty summary</h2><a class="right" href="#classRecords">View entries ↓</a></div><p>Zero means no matching reports. It does not imply an absence.</p>'+searchField('summarySearch','Search faculty')+table(['Faculty','Present','Absent','Minutes taught'],Array.from(totals,([k,a])=>[esc(k),...a]))+'</div><div class="card"><h2 id="classRecords">Class records</h2>'+records(rows)+'</div>';
+ searchRows('summarySearch');
 }
 function edit(x={}){
  const isF=page==='Faculty';
@@ -111,7 +160,12 @@ document.onclick=e=>{
  switch(act){
  case 'program':program=id;login();break;
  case 'preview':await api('login',{program});await refresh();break;
- case 'refresh':await refresh();break;
+ case 'refresh':if($('entry')){await syncList();message('List refreshed. Your entry is unchanged.',true)}else await refresh();break;
+ case 'sync':await syncList();break;
+ case 'pick':{
+ const person=state.faculty.find(x=>x.id===id);if(!person)throw Error('Please select an active faculty member.');
+ $('facultyID').value=person.id;$('chooseFaculty').textContent=person.name;modal.close();break;
+ }
  case 'logout':try{await api('logout')}finally{login()}break;
  case 'page':page=id;adminView();break;
  case 'close':modal.close();modal.innerHTML='';break;
@@ -140,6 +194,7 @@ document.onsubmit=e=>{
  const data=Object.fromEntries(new FormData(e.target)),action=e.target.getAttribute('id');
  if(action==='filters')return;
  task(async()=>{
+ if(action==='entry'&&!data.faculty){openPicker();return}
  if(action==='entry'&&data.status==='Present'){
  data.start=readClock('start');data.end=readClock('end');
  if(!data.start||!data.end||data.end<=data.start)throw Error('Check class times and AM/PM.');
@@ -160,7 +215,14 @@ document.onsubmit=e=>{
  modal.innerHTML=`<h2>CR access activated</h2><p>${esc(data.email)} · Save this password now and share it privately. No email was sent.</p><input readonly value="${esc(r.password)}"><br>${button('Done','close','','primary')}`;
  modal.showModal()
  }
- await refresh();message(action==='entry'?'Class report submitted.':'Directory updated.',true);
+ await refresh();
+ if(action==='manage'&&data.kind==='faculty'){
+ const name=data.name.trim().replace(/\s+/g,' ');
+ const added=state.faculty.find(f=>f.name===name&&f.active==='yes');
+ if(!added)throw Error('Could not verify this name after saving. Please refresh before retrying.');
+ const field=$('directorySearch');field.value=added.name;field.oninput();
+ message(added.name+' is active. Clear search to see everyone.',true);
+ }else message(action==='entry'?'Class report submitted.':'Directory updated.',true);
  },e.submitter);
 };
 modal.onclose=()=>{if(!modal.open)modal.innerHTML=''};

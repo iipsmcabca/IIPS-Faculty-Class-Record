@@ -37,7 +37,7 @@ function login(){
 }
 async function refresh(){
  state=await api('state');
- $('account').innerHTML=button('Refresh','refresh','','link')+button('Sign out','logout');
+ $('account').innerHTML=button('Refresh','refresh','','link')+(state.user.program==='Admin'?button('Change password','password'):'')+button('Sign out','logout');
  if(state.user.program==='Admin')adminView();else crView();
  window.scrollTo(0,0);
 }
@@ -91,6 +91,15 @@ document.onclick=e=>{
  case 'logout':try{await api('logout')}finally{login()}break;
  case 'page':page=id;adminView();break;
  case 'close':modal.close();modal.innerHTML='';break;
+ case 'password':
+ if(state?.user?.program!=='Admin')return;
+ modal.innerHTML=`<form id="changePassword"><h2>Change admin password</h2>
+ <p>Use 12 to 128 characters. All admin sessions will end after you save.</p>
+ ${input('Current password','currentPassword','password','','autocomplete="current-password"')}
+ ${input('New password','newPassword','password','','autocomplete="new-password" minlength="12" maxlength="128"')}
+ ${input('Confirm new password','confirmPassword','password','','autocomplete="new-password" minlength="12" maxlength="128"')}
+ <p class="bad" id="err" role="alert"></p><button class="primary">Save password</button> ${button('Cancel','close')}</form>`;
+ modal.showModal();break;
  case 'add':edit();break;
  case 'edit':edit(state.crs.find(c=>c.id===id));break;
  case 'toggle':{
@@ -108,6 +117,14 @@ document.onsubmit=e=>{
  if(action==='filters')return;
  task(async()=>{
  if(action==='login'){const r=await api('login',{...data,program});token=r.token;await refresh();return}
+ if(action==='changePassword'){
+  $('err').textContent='';
+  if(data.newPassword!==data.confirmPassword)throw Error('New passwords do not match.');
+  if(data.currentPassword===data.newPassword)throw Error('Choose a different password.');
+  const result=await api(action,{currentPassword:data.currentPassword,newPassword:data.newPassword});
+  if(!result.changed)throw Error('Password change could not be confirmed.');
+  login();message('Password changed. Sign in again with your new password.',true);return;
+ }
  const r=await api(action,data);
  modal.close();
  if(r.password){

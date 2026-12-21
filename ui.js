@@ -165,12 +165,13 @@ async function checkSharedHistory(){
 }
 setInterval(checkSharedHistory,60000);
 document.addEventListener('visibilitychange',checkSharedHistory);
+let histScope='mine';
 function renderHistory(){
  if(!$('historyRows'))return;
- const q=$('historySearch').value.trim().toLowerCase(),day=$('historyDay').value;
- const rows=state.records.filter(r=>(!$('onlyMine').checked||r.mine)&&(!day||r.date===day)&&[r.cr,r.faculty,r.subject,r.topic,r.mode,r.status].join(' ').toLowerCase().includes(q));
- $('historyCount').textContent=rows.length+' of '+state.records.length+' submissions';
- $('historyRows').innerHTML=records(rows,false,true);
+ document.querySelectorAll('[data-act=hist]').forEach(b=>b.classList.toggle('selected',b.dataset.id===histScope));
+ const rows=state.records.filter(r=>histScope==='all'||r.mine);
+ $('historyCount').textContent=rows.length+(histScope==='mine'?' submitted by you':' submitted by your section');
+ $('historyRows').innerHTML=rows.length?'<ul class="subs">'+rows.map(r=>`<li><div class="line"><b>${esc(r.date)}</b>${badge(r.status==='Present'?'Held':'Not held',r.status==='Present'?'good':'bad')}<span class="right">${r.start?esc(showTime(r.start)+' – '+showTime(r.end)):'—'}</span></div><div>${esc(r.faculty)} · ${esc(r.subject)}${r.mode?' · '+esc(r.mode):''}</div><small>By ${r.mine?'you':esc(r.cr)}${r.editedAt?' · Edited by '+esc(r.editedBy):''}</small>${r.editedAt?'':button('Edit once','correct',r.id,'link')}</li>`).join('')+'</ul>':'<p>No submissions yet.</p>';
 }
 function subjectsOf(person){
  return (person?.subjects||'').split('\n').map(x=>x.trim()).filter(Boolean);
@@ -214,9 +215,10 @@ function crView(){
  <div id="missed" hidden><div id="expectedTime" hidden><p>Enter when this class was due to end so we can check the 48-hour deadline.</p>${clockRow("expected","Expected end")}</div></div>
  <div id="details" hidden><div class="grid clocks">${clockRow('start','Actual start')}${clockRow('end','Actual end')}</div>
  <div class="line durations"><small>Set duration</small>${[45,50,60,90,120].map(n=>`<button type="button" data-mins="${n}">${n} min</button>`).join('')}</div><p id="duration" role="status"></p>${input('Topic covered','topic')}${select('When was attendance taken?','attendance',['','Starting of lecture','Between Lecture','End of Lecture','No attendance was taken'])}</div>
- <button class="primary" id="saveEntry">Submit class record</button> <button type="button" id="cancelEdit" hidden>Cancel edit</button></form></div>`;
+ <button class="primary" id="saveEntry">Submit class record</button> <button type="button" id="cancelEdit" hidden>Cancel edit</button></form></div><div class="card" id="history"><div class="line"><h2>Submissions</h2>${button('Refresh','refresh','','right')}</div><p>Only CRs of ${esc(u.program)} · Sem ${esc(u.sem)} · Section ${esc(u.section)} can see this list.</p><nav class="histTabs">${button('Mine','hist','mine','selected')}${button('Whole section','hist','all')}</nav><small id="historyCount" role="status"></small><div id="historyRows"></div></div>`;
  $('entry').oninput=()=>{$('entry').dataset.dirty='yes'};
  $('cancelEdit').onclick=()=>{if(!busy)crView()};
+ renderHistory();
  function expectedTime(){
  const editing=state.records.find(x=>x.id===$('entry').dataset.edit);
  const required=$('status').value==='Absent'&&(editing?!!editing.expectedEnd:$('lectureDay').value===oldestDate());
@@ -291,6 +293,7 @@ document.onclick=e=>{
  }
  case 'logout':try{await api('logout')}finally{login()}break;
  case 'correct':startCorrection(id);break;
+ case 'hist':histScope=id;renderHistory();break;
  case 'details':facultyDetails(id);break;
  case 'subjects':edit(state.faculty.find(f=>f.id===id));break;
  case 'page':page=id;adminView();break;

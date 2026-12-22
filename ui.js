@@ -39,7 +39,7 @@ async function task(fn,btn){
  finally{busy=false;if(btn){btn.disabled=false;btn.textContent=label}}
 }
 function login(){
- token='';state=null;page='Reports';modal.close();
+ token='';state=null;page='Reports';selectedDay='';adminFilters={};modal.close();
  const admin=program==='Admin';
  $('account').innerHTML=button(admin?'CR sign in':'Admin sign in','program',admin?'MCA':'Admin','link');
  view.innerHTML=`<div class="login"><div class="card"><div class="kicker">${admin?'ADMINISTRATION':'CLASS REPRESENTATIVE'}</div><h1>${admin?'Admin sign in':'Record a class'}</h1><p>${admin?'Review class reports and manage access.':'Select your programme and sign in.'}</p>
@@ -240,13 +240,80 @@ function records(rows,detail=false,shared=false){
  return table(cut(['Date','Lecture','Mode','Faculty','Subject','Status','Class','Actual time','Minutes','Topic','Attendance','CR','Submitted · IST',...(detail?['CR email']:[]),'Correction']),rows.map(r=>cut([... [r.date,r.lectureNo||'—',r.mode||(r.slot?'Scheduled '+showTime(r.slot):'—'),r.faculty,r.subject].map(esc),badge(r.status,r.status==='Present'?'good':'bad'),esc(r.program+' · '+r.sem+' '+r.section),esc(r.start?showTime(r.start)+' – '+showTime(r.end):r.missedNo?'Missed #'+r.missedNo+(r.expectedEnd?' · Due to end '+showTime(r.expectedEnd):''):'—'),...[r.minutes,r.topic||'—',r.attendance||'—',r.cr,r.submitted?.replace(/\d\d:\d\d:\d\d$/,t=>showTime(t.slice(0,5))),...(detail?[r.email||'—']:[])].map(esc),r.editedAt?'Edited by '+esc(r.editedBy)+'<br>'+esc(r.editedAt)+' IST':shared?button('Edit once','correct',r.id,'link'):'Unused'])));
 
 }
+let selectedDay='',adminFilters={};
+const newest=(a,b)=>String(b.submitted||'').localeCompare(String(a.submitted||''));
+function classLog(rows){
+ return '<ul class="subs">'+rows.map(r=>{
+ const held=r.status==='Present';
+ return `<li><div class="line">${button(esc(r.faculty),'details',r.faculty,'facultyLink')}${badge(held?'Held':'Not held',held?'good':'bad')}<span class="right">${held&&r.start?esc(showTime(r.start)+' – '+showTime(r.end)):''}</span></div>
+ <div><b>${esc(r.subject)}</b> · ${esc(r.program)} · Sem ${esc(r.sem)} · Section ${esc(r.section)} · ${esc(r.mode)}</div>
+ <small>Class on ${esc(r.date)} · Submitted by ${esc(r.cr)} · ${esc(r.submitted)} IST${r.editedAt?' · Edited by '+esc(r.editedBy)+' on '+esc(r.editedAt):''}</small>
+ <details data-record="${esc(r.id)}"><summary>Entry details</summary><div>Topic · ${esc(r.topic||'—')}<br>Attendance · ${esc(r.attendance||'—')}<br>Duration · ${held?esc(r.minutes)+' min':'—'}${r.expectedEnd?'<br>Expected end · '+esc(showTime(r.expectedEnd)):''}</div></details></li>`
+ }).join('')+'</ul>';
+}
+function calendar(rows,q){
+ const days=new Map();
+ rows.forEach(r=>{if(!days.has(r.date))days.set(r.date,[]);days.get(r.date).push(r)});
+ if(!selectedDay)selectedDay=Array.from(days.keys()).sort().pop()||q.from||q.to||state.today;
+ const month=selectedDay.slice(0,7),first=new Date(month+'-01T00:00:00Z');
+ const format=opts=>new Date(selectedDay+'T00:00:00Z').toLocaleDateString('en-IN',{timeZone:'UTC',...opts});
+ const n=new Date(Date.UTC(first.getUTCFullYear(),first.getUTCMonth()+1,0)).getUTCDate();
+ const cells=Array.from({length:n},(_,i)=>{
+ const day=month+'-'+two(i+1),list=days.get(day)||[],held=list.filter(r=>r.status==='Present'),names=[...new Set(held.map(r=>r.faculty))].sort();
+ const label=day+' · '+held.length+' held · '+(list.length-held.length)+' not held'+(names.length?' · '+names.join(', '):'');
+ return `<button type="button" data-day="${day}" aria-label="${esc(label)}" title="${esc(label)}" aria-pressed="${selectedDay===day}" ${i?'':'style="grid-column:'+((first.getUTCDay()+6)%7+1)+'"'}><b>${i+1}</b>${held.length?'<span class="heldNum">'+held.length+'</span>':''}${list.length>held.length?'<span class="missNum">'+(list.length-held.length)+'</span>':''}${names.slice(0,2).map(name=>'<small>'+esc(name)+'</small>').join('')}${names.length>2?'<small>+'+(names.length-2)+' more</small>':''}</button>`;
+ }).join('');
+ const daily=(days.get(selectedDay)||[]).slice().sort((a,b)=>a.faculty.localeCompare(b.faculty)||String(a.start).localeCompare(String(b.start)));
+ $('calendar').innerHTML=`<div class="line"><h2>Faculty calendar</h2><input type="date" aria-label="Choose class date" class="right" id="jumpDay" value="${selectedDay}"></div>
+ <div class="line month"><button type="button" aria-label="Previous month" data-step="-1">‹</button><b>${format({month:'long',year:'numeric'})}</b><button type="button" aria-label="Next month" data-step="1">›</button><button type="button" id="todayBtn" class="right">Today</button></div>
+ <p><span class="heldNum">Held</span> <span class="missNum">Not held</span> · Counts show classes. Select a date for faculty details.</p>
+ <div class="days">${['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(d=>'<strong>'+d+'</strong>').join('')}${cells}</div>
+ <div id="daily" aria-live="polite"><h3>${format({weekday:'long',day:'numeric',month:'long',year:'numeric'})}</h3>${daily.length?classLog(daily):'<p>No matching submissions for this date.</p>'}</div>`;
+ function choose(day,focus){
+ if(!day)return;
+ selectedDay=day;calendar(rows,q);
+ $('calendar').querySelector(focus)?.focus({preventScroll:true});
+ }
+ $('jumpDay').onchange=e=>choose(e.target.value,'#jumpDay');
+ $('todayBtn').onclick=()=>choose(state.today,'#todayBtn');
+ $('calendar').onclick=e=>{
+ const b=e.target.closest('button');if(!b)return;
+ if(b.dataset.day)choose(b.dataset.day,'[aria-pressed=true]');
+ if(b.dataset.step){first.setUTCMonth(first.getUTCMonth()+Number(b.dataset.step));choose(first.toISOString().slice(0,10),'[data-step="'+b.dataset.step+'"]')}
+ };
+}
+async function syncAdmin(){
+ if(!token||state?.user.program!=='Admin'||!$('filters')||busy||syncing||document.hidden||modal.open||Date.now()-lastSync<15000)return;
+ const old=state,session=token;
+ try{
+ const fresh=await api('state');
+ if(session!==token||state!==old||busy||!$('filters')||modal.open)return;
+ lastSync=Date.now();
+ if(JSON.stringify(state.records)===JSON.stringify(fresh.records)&&fresh.today===state.today)return;
+ state.records=fresh.records;state.today=fresh.today;
+ const search=$('summarySearch')?.value;
+ const focused=document.activeElement===$('summarySearch');
+ const open=new Set([...view.querySelectorAll('details[data-record][open]')].map(d=>d.dataset.record));
+ const shown=$('logRows')?.querySelectorAll('li').length||0;
+ report(shown);
+ view.querySelectorAll('details[data-record]').forEach(d=>{if(open.has(d.dataset.record))d.open=true});
+ if(focused)$('summarySearch')?.focus({preventScroll:true});
+ if(search&&$('summarySearch')){$('summarySearch').value=search;$('summarySearch').oninput()}
+ }catch(e){if(token&&$('filters'))message('Automatic update failed. Use Refresh to retry.')}
+}
+setInterval(syncAdmin,30000);
+document.addEventListener('visibilitychange',syncAdmin);
 function adminView(){
- view.innerHTML=`<div class="kicker">ADMINISTRATION</div><h1>Class monitoring</h1><nav>${['Reports','Faculty','CR access'].map(x=>button(x,'page',x,page===x?'selected':'')).join('')}</nav><div id="panel"></div>`;
+ view.innerHTML=`<div class="kicker">ADMINISTRATION</div><h1>Class monitoring</h1><nav class="adminNav">${['Reports','History','Faculty','CR access'].map(x=>button(x,'page',x,page===x?'selected':'')).join('')}</nav><div id="panel"></div>`;
  const panel=$('panel');
- if(page==='Reports'){
+ if(page==='Reports'||page==='History'){
   const choices=[...new Set([...state.faculty.map(f=>f.name),...state.records.map(r=>r.faculty)])].sort();
   panel.innerHTML=`<details id="filterBox" ${matchMedia("(min-width: 721px)").matches?"open":""}><summary>Report filters</summary><form id="filters" class="grid">${select('Faculty','faculty',['All',...choices])}${select('Programme','program',['All',...programs])}${select('Class mode','mode',['All','Online','Offline'])}${select('Semester','sem',['All',...Array.from({length:12},(_,i)=>String(i+1))])}${select('Section','section',['All',...new Set(state.records.map(r=>r.section))])}${input('From','from','date')}${input('To','to','date')}</form></details><div id="results"></div>`;
-  $('filters').onchange=report;report();return;
+  for(const [k,v] of Object.entries(adminFilters[page]||{})){
+    const el=$('filters').elements.namedItem(k);el.value=v;
+    if(el.tagName==='SELECT'&&!el.value)el.value='All';
+  }
+  $('filters').onchange=()=>{if(page==='Reports')selectedDay='';report()};report();return;
  }
  const faculty=page==='Faculty',items=faculty?state.faculty:state.crs;
  panel.innerHTML=`<div class="card"><div class="line"><h2>${faculty?'Faculty directory':'Class representatives'}</h2>${button(faculty?'+ Add faculty':'+ Add CR','add','','primary right')}</div><p>Removing someone keeps historical reports intact.</p>${searchField('directorySearch',faculty?'Search faculty':'Search CRs')}${table(faculty?['Name','Subjects','Status','Actions']:['Name','Class','Email','Status','Actions'],items.map(x=>{
@@ -255,13 +322,26 @@ function adminView(){
  }))}</div>`;
  searchRows('directorySearch');
 }
-function report(){
+function report(shown=0){
  const q=Object.fromEntries(new FormData($('filters'))),rows=state.records.filter(r=>['faculty','program','sem','section','mode'].every(k=>q[k]==='All'||r[k]===q[k])&&(!q.from||r.date>=q.from)&&(!q.to||r.date<=q.to));
  const count=Object.values(q).filter(x=>x&&x!=='All').length;
  $('filterBox').querySelector('summary').textContent='Report filters'+(count?' · '+count+' active':'');
+ adminFilters[page]=q;
+ if(page==='History'){
+  rows.sort(newest);
+  $('results').innerHTML='<div class="card"><h2>CR submission history</h2><p>Latest submissions first · Times in IST · Filters use the class date</p><small role="status">'+rows.length+' submissions · Updates every 30 seconds</small><div id="logRows"></div><button id="moreLog" type="button">Show more</button></div>';
+  let limit=Math.max(0,shown-40);
+  function more(){
+   limit+=40;
+   $('logRows').innerHTML=rows.length?classLog(rows.slice(0,limit)):'<p>No matching submissions.</p>';
+   $('moreLog').hidden=limit>=rows.length;
+  }
+  $('moreLog').onclick=more;more();return;
+ }
  const present=rows.filter(r=>r.status==='Present').length,totals=new Map(state.faculty.filter(f=>f.active==='yes'&&(q.faculty==='All'||q.faculty===f.name)).map(f=>[f.name,[0,0,0]]));
  rows.forEach(r=>{const a=totals.get(r.faculty)||[0,0,0];a[r.status==='Present'?0:1]++;a[2]+=Number(r.minutes);totals.set(r.faculty,a)});
- $('results').innerHTML='<div class="line stats">'+[['Reported',rows.length],['Present',present],['Absent',rows.length-present],['Minutes taught',rows.reduce((s,r)=>s+Number(r.minutes),0)]].map(([k,n])=>`<div class="stat"><small>${k}</small><b>${n}</b></div>`).join('')+'</div><div class="card"><div class="line"><h2>Faculty summary</h2><a class="right" href="#classRecords">View entries ↓</a></div><p>Tap a name for full details. Zero means no matching reports.</p>'+searchField('summarySearch','Search faculty')+table(['Faculty','Present','Absent','Minutes taught'],Array.from(totals,([k,a])=>[button(esc(k),'details',k,'facultyLink'),...a]))+'</div><div class="card"><h2 id="classRecords">Class records</h2>'+records(rows)+'</div>';
+ $('results').innerHTML='<div class="line stats">'+[['Reported',rows.length],['Present',present],['Absent',rows.length-present],['Minutes taught',rows.reduce((s,r)=>s+Number(r.minutes),0)]].map(([k,n])=>`<div class="stat"><small>${k}</small><b>${n}</b></div>`).join('')+'</div><div class="card" id="calendar"></div><div class="card"><div class="line"><h2>Faculty summary</h2></div><p>Tap a name for full details. Zero means no matching reports.</p>'+searchField('summarySearch','Search faculty')+table(['Faculty','Present','Absent','Minutes taught'],Array.from(totals,([k,a])=>[button(esc(k),'details',k,'facultyLink'),...a]))+'</div>';
+ calendar(rows,q);
  searchRows('summarySearch');
 }
 function edit(x={}){
@@ -296,7 +376,7 @@ document.onclick=e=>{
  case 'hist':histScope=id;renderHistory();break;
  case 'details':facultyDetails(id);break;
  case 'subjects':edit(state.faculty.find(f=>f.id===id));break;
- case 'page':page=id;adminView();break;
+ case 'page':page=id;adminView();if($('filters')&&Date.now()-lastSync>10000)await refresh();break;
  case 'close':modal.close();modal.innerHTML='';break;
  case 'password':
  if(!state?.user)return;

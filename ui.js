@@ -166,7 +166,15 @@ async function checkSharedHistory(){
 setInterval(checkSharedHistory,60000);
 document.addEventListener('visibilitychange',checkSharedHistory);
 let histScope='all';
+function renderFacultyCount(){
+ const host=$('facCountRows');if(!host)return;
+ const m=new Map();
+ state.records.forEach(r=>{const a=m.get(r.faculty)||[0,0];a[r.status==='Present'?0:1]++;m.set(r.faculty,a)});
+ const rows=[...m].sort((x,y)=>nameKey(x[0]).localeCompare(nameKey(y[0]),'en-IN'));
+ host.innerHTML=rows.length?rows.map(([f,[h,n]])=>`<li><span>${esc(f)}</span><b>${badge(h+' held','good')} ${badge(n+' not held',n?'bad':'')}</b></li>`).join(''):'<li>No classes recorded yet.</li>';
+}
 function renderHistory(){
+ renderFacultyCount();
  if(!$('historyRows'))return;
  document.querySelectorAll('[data-act=hist]').forEach(b=>b.classList.toggle('selected',b.dataset.id===histScope));
  const rows=state.records.filter(r=>histScope==='all'||r.mine);
@@ -215,7 +223,7 @@ function crView(){
  <div id="missed" hidden><div id="expectedTime" hidden><p>Enter when this class was due to end so we can check the 48-hour deadline.</p>${clockRow("expected","Expected end")}</div></div>
  <div id="details" hidden><div class="grid clocks">${clockRow('start','Actual start')}${clockRow('end','Actual end')}</div>
  <div class="line durations"><small>Set duration</small>${[45,50,60,90,120].map(n=>`<button type="button" data-mins="${n}">${n} min</button>`).join('')}</div><p id="duration" role="status"></p>${input('Topic covered','topic')}${select('When was attendance taken?','attendance',['','Starting of lecture','Between Lecture','End of Lecture','No attendance was taken'])}</div>
- <button class="primary" id="saveEntry">Submit class record</button> <button type="button" id="cancelEdit" hidden>Cancel edit</button></form></div><div class="card" id="history"><div class="line"><h2>Submission history</h2>${button('Refresh','refresh','','right')}</div><p>Shared by all CRs of ${esc(u.program)} · Sem ${esc(u.sem)} · Section ${esc(u.section)}. Other sections cannot see it.</p><nav class="histTabs">${button('Section (all CRs)','hist','all','selected')}${button('Only mine','hist','mine')}</nav><small id="historyCount" role="status"></small><div id="historyRows"></div></div>`;
+ <button class="primary" id="saveEntry">Submit class record</button> <button type="button" id="cancelEdit" hidden>Cancel edit</button></form></div><div class="card" id="facultyCount"><h2>Classes by faculty</h2><p>Your section only · all submissions so far.</p><ul class="facCount" id="facCountRows"></ul></div><div class="card" id="history"><div class="line"><h2>Submission history</h2>${button('Refresh','refresh','','right')}</div><p>Shared by all CRs of ${esc(u.program)} · Sem ${esc(u.sem)} · Section ${esc(u.section)}. Other sections cannot see it.</p><nav class="histTabs">${button('Section (all CRs)','hist','all','selected')}${button('Only mine','hist','mine')}</nav><small id="historyCount" role="status"></small><div id="historyRows"></div></div>`;
  $('entry').oninput=()=>{$('entry').dataset.dirty='yes'};
  $('cancelEdit').onclick=()=>{if(!busy)crView()};
  renderHistory();

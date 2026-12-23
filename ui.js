@@ -316,7 +316,7 @@ function adminView(){
  const panel=$('panel');
  if(page==='Reports'||page==='History'){
   const choices=[...new Set([...state.faculty.map(f=>f.name),...state.records.map(r=>r.faculty)])].sort();
-  panel.innerHTML=`<details id="filterBox" ${matchMedia("(min-width: 721px)").matches?"open":""}><summary>Report filters</summary><form id="filters" class="grid">${select('Faculty','faculty',['All',...choices])}${select('Programme','program',['All',...programs])}${select('Class mode','mode',['All','Online','Offline'])}${select('Semester','sem',['All',...Array.from({length:12},(_,i)=>String(i+1))])}${select('Section','section',['All',...new Set(state.records.map(r=>r.section))])}${input('From','from','date')}${input('To','to','date')}</form></details><div id="results"></div>`;
+  panel.innerHTML=`<details id="filterBox" ${matchMedia("(min-width: 721px)").matches?"open":""}><summary>Report filters</summary><form id="filters" class="grid">${select('Academic year (Jul–Jun)','ay',['All',...[...new Set(state.records.map(r=>ayOf(r.date)).filter(Boolean))].sort().reverse()])}${select('Faculty','faculty',['All',...choices])}${select('Programme','program',['All',...programs])}${select('Class mode','mode',['All','Online','Offline'])}${select('Semester','sem',['All',...Array.from({length:12},(_,i)=>String(i+1))])}${select('Section','section',['All',...new Set(state.records.map(r=>r.section))])}${input('From','from','date')}${input('To','to','date')}</form></details><div id="results"></div>`;
   for(const [k,v] of Object.entries(adminFilters[page]||{})){
     const el=$('filters').elements.namedItem(k);el.value=v;
     if(el.tagName==='SELECT'&&!el.value)el.value='All';
@@ -330,8 +330,9 @@ function adminView(){
  }))}</div>`;
  searchRows('directorySearch');
 }
+const ayOf=d=>{const y=Number(String(d).slice(0,4)),m=Number(String(d).slice(5,7));if(!y)return '';const a=m>=7?y:y-1;return a+'-'+String(a+1).slice(2)};
 function report(shown=0){
- const q=Object.fromEntries(new FormData($('filters'))),rows=state.records.filter(r=>['faculty','program','sem','section','mode'].every(k=>q[k]==='All'||r[k]===q[k])&&(!q.from||r.date>=q.from)&&(!q.to||r.date<=q.to));
+ const q=Object.fromEntries(new FormData($('filters'))),rows=state.records.filter(r=>['faculty','program','sem','section','mode'].every(k=>q[k]==='All'||r[k]===q[k])&&(!q.ay||q.ay==='All'||ayOf(r.date)===q.ay)&&(!q.from||r.date>=q.from)&&(!q.to||r.date<=q.to));
  const count=Object.values(q).filter(x=>x&&x!=='All').length;
  $('filterBox').querySelector('summary').textContent='Report filters'+(count?' · '+count+' active':'');
  adminFilters[page]=q;
@@ -348,9 +349,18 @@ function report(shown=0){
  }
  const present=rows.filter(r=>r.status==='Present').length,totals=new Map(state.faculty.filter(f=>f.active==='yes'&&(q.faculty==='All'||q.faculty===f.name)).map(f=>[f.name,[0,0,0]]));
  rows.forEach(r=>{const a=totals.get(r.faculty)||[0,0,0];a[r.status==='Present'?0:1]++;a[2]+=Number(r.minutes);totals.set(r.faculty,a)});
- $('results').innerHTML='<div class="line stats">'+[['Reported',rows.length],['Present',present],['Absent',rows.length-present],['Minutes taught',rows.reduce((s,r)=>s+Number(r.minutes),0)]].map(([k,n])=>`<div class="stat"><small>${k}</small><b>${n}</b></div>`).join('')+'</div><div class="card" id="calendar"></div><div class="card"><div class="line"><h2>Faculty summary</h2></div><p>Tap a name for full details. Zero means no matching reports.</p>'+searchField('summarySearch','Search faculty')+table(['Faculty','Present','Absent','Minutes taught'],Array.from(totals,([k,a])=>[button(esc(k),'details',k,'facultyLink'),...a]))+'</div>';
+ $('results').innerHTML='<div class="line stats">'+[['Reported',rows.length],['Present',present],['Absent',rows.length-present],['Minutes taught',rows.reduce((s,r)=>s+Number(r.minutes),0)]].map(([k,n])=>`<div class="stat"><small>${k}</small><b>${n}</b></div>`).join('')+'</div><div class="card" id="calendar"></div><div class="card"><div class="line"><h2>Faculty summary</h2></div><p>Tap a name for full details. Zero means no matching reports.</p>'+searchField('summarySearch','Search faculty')+table(['Faculty','Present','Absent','Minutes taught'],Array.from(totals,([k,a])=>[button(esc(k),'details',k,'facultyLink'),...a]))+'</div>'+sectionSummary(rows,q);
  calendar(rows,q);
  searchRows('summarySearch');
+ const ss=$('secSearch'),srows=[...$('secTable').querySelectorAll('tbody tr')];
+ if(ss){ss.oninput=()=>{const t=ss.value.trim().toLowerCase().split(/\s+/).filter(Boolean);let n=0;srows.forEach(r=>{const x=r.textContent.toLowerCase();r.hidden=!t.every(w=>x.includes(w));if(!r.hidden)n++});$('secSearchCount').textContent=n+' of '+srows.length};ss.oninput()}
+}
+function sectionSummary(rows,q){
+ const m=new Map();
+ rows.forEach(r=>{const k=[r.program,r.sem,r.section,r.faculty].join('\u0001');const a=m.get(k)||[0,0,0];a[r.status==='Present'?0:1]++;a[2]+=Number(r.minutes||0);m.set(k,a)});
+ const list=[...m].map(([k,a])=>[...k.split('\u0001'),...a]).sort((x,y)=>x[0].localeCompare(y[0])||Number(x[1])-Number(y[1])||x[2].localeCompare(y[2])||nameKey(x[3]).localeCompare(nameKey(y[3])));
+ const scope=(q.ay&&q.ay!=='All'?'Academic year '+q.ay:'All years');
+ return '<div class="card" id="secTable"><h2>Section-wise faculty summary</h2><p>'+esc(scope)+' · uses the filters above · search by programme, semester, section or faculty (e.g. "MCA 4 B Verma").</p>'+searchField('secSearch','Search class or faculty')+table(['Class','Faculty','Held','Not held','Minutes taught'],list.map(([p,sm,sec,f,h,n,min])=>[esc(p+' · Sem '+sm+' · '+sec),button(esc(f),'details',f,'facultyLink'),h,n,min]))+'</div>';
 }
 function edit(x={}){
  const isF=page==='Faculty';
